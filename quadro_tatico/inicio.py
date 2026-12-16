@@ -8,6 +8,7 @@ com barra de progresso e abrir o quadro) ou abrir uma análise já guardada.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 import traceback
@@ -148,11 +149,43 @@ class Janela:
             self.texto(linhas, 130, cor)
         self.esperar_clique([ok], resto)
 
-    def aguarde(self, titulo, texto):
-        self.fundo(titulo)
-        self.texto([texto], 140, TEXTO)
-        pygame.display.flip()
-        pygame.event.pump()
+    def confirmar_saida(self, texto: str) -> None:
+        """Pergunta se quer mesmo sair; se sim, fecha o programa de imediato."""
+        ficar = Botao((LARGURA // 2 - 230, ALTURA - 100, 220, 52), "Continuar", "ficar")
+        sair = Botao((LARGURA // 2 + 10, ALTURA - 100, 220, 52), "Sair", "sair", destaque=True)
+
+        def resto():
+            self.fundo("Sair do Quadro Tático?")
+            self.texto(_partir(texto), 140, TEXTO)
+        if self.esperar_clique([ficar, sair], resto) in ("sair", None):
+            pygame.quit()
+            os._exit(0)
+
+    def em_fundo(self, titulo: str, texto: str, funcao):
+        """Corre funcao() sem bloquear a janela (o ✕ continua a funcionar)."""
+        res = {}
+
+        def tarefa():
+            try:
+                res["valor"] = funcao()
+            except BaseException as e:   # noqa: BLE001 - passar o erro para quem chamou
+                res["erro"] = e
+        fio = threading.Thread(target=tarefa, daemon=True)
+        fio.start()
+        inicio = time.time()
+        while fio.is_alive():
+            for ev in pygame.event.get():
+                if ev.type == pygame.QUIT:
+                    self.confirmar_saida("Ainda está a carregar. Se saíres agora, o que estava "
+                                         "a fazer perde-se.")
+            self.fundo(titulo)
+            pontos = "." * (1 + int(time.time() - inicio) % 3)
+            self.texto([texto + pontos], 140, TEXTO)
+            pygame.display.flip()
+            self.relogio.tick(10)
+        if "erro" in res:
+            raise res["erro"]
+        return res.get("valor")
 
 
 # ---------- ecrãs ----------
@@ -229,10 +262,13 @@ def processar_com_barra(j: Janela, video: Path, calib: Path, opcoes: dict) -> Pa
     fio = threading.Thread(target=tarefa, daemon=True)
     fio.start()
     inicio = time.time()
+    cancelar = Botao((LARGURA // 2 - 110, ALTURA - 90, 220, 52), "Cancelar e sair", "cancelar")
     while fio.is_alive():
         for ev in pygame.event.get():
-            if ev.type == pygame.QUIT:
-                j.mensagem("A análise continua", ["Espera que acabe: fechar agora perde o trabalho."])
+            if ev.type == pygame.QUIT or (ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1
+                                          and cancelar.rect.collidepoint(ev.pos)):
+                j.confirmar_saida("A análise ainda não acabou. Se saíres agora, o que já foi "
+                                  "processado perde-se (o vídeo e a calibração ficam guardados).")
         j.fundo("A analisar o vídeo", video.name)
         barra = pygame.Rect(60, 200, LARGURA - 120, 28)
         pygame.draw.rect(j.ecra, FUNDO_PAINEL, barra, border_radius=14)
@@ -246,6 +282,7 @@ def processar_com_barra(j: Janela, video: Path, calib: Path, opcoes: dict) -> Pa
                  "Na primeira vez descarrega o modelo de deteção (cerca de 20 MB).",
                  "Sem placa gráfica NVIDIA, um jogo inteiro pode demorar horas:",
                  "podes deixar o computador a trabalhar e voltar mais tarde."], 300, x=60)
+        cancelar.desenhar(j.ecra, j.f_media, pygame.mouse.get_pos())
         pygame.display.flip()
         j.relogio.tick(10)
     if progresso["erro"]:
@@ -289,8 +326,8 @@ def _verificar_video() -> str | None:
 
 def abrir_quadro(j: Janela, jogo, analisada: int = 0) -> None:
     from . import analise, visor
-    j.aguarde("A preparar o quadro", "A calcular velocidades, posse, passes e estatísticas...")
-    est = analise.calcular(jogo)
+    est = j.em_fundo("A preparar o quadro", "A calcular velocidades, posse, passes e estatísticas",
+                     lambda: analise.calcular(jogo))
     v = visor.Visor(jogo, est)
     v.estado.analisada = analisada
     v.correr()
@@ -337,7 +374,8 @@ def analisar_video(j: Janela) -> None:
         if saida is None:
             return
         from .dados import carregar_ficheiro
-        abrir_quadro(j, carregar_ficheiro(saida), opcoes["analisar"])
+        jogo = j.em_fundo("A abrir", "A ler a análise", lambda: carregar_ficheiro(saida))
+        abrir_quadro(j, jogo, opcoes["analisar"])
         return
 
 
@@ -360,11 +398,13 @@ def main() -> None:
                 caminho = _escolher_ficheiro("Escolhe uma análise guardada", ANALISES)
                 if caminho:
                     from .dados import carregar_ficheiro
-                    abrir_quadro(j, carregar_ficheiro(caminho))
+                    jogo = j.em_fundo("A abrir", "A ler a análise", lambda: carregar_ficheiro(caminho))
+                    abrir_quadro(j, jogo)
             elif isinstance(escolha, tuple):
                 from .dados import carregar
-                j.aguarde("A carregar", "Na primeira vez descarrega cerca de 65 MB de dados...")
-                abrir_quadro(j, carregar(escolha[1]))
+                jogo = j.em_fundo("A carregar", "Na primeira vez descarrega cerca de 65 MB de dados",
+                                  lambda: carregar(escolha[1]))
+                abrir_quadro(j, jogo)
         except Exception as e:   # noqa: BLE001 - mostrar o erro em vez de fechar
             traceback.print_exc()
             Janela().mensagem("Algo correu mal", _partir(f"{type(e).__name__}: {e}"), VERMELHO)
