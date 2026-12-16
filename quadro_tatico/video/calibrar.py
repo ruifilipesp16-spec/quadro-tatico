@@ -200,16 +200,16 @@ class Calibrador:
         y += 30
         ajuda = [
             "1. Clica num ponto do vídeo",
-            "2. Clica no mesmo ponto no campo",
-            "   (ou ao contrário)",
+            "2. Clica no mesmo ponto no campo (ou ao contrário)",
             "Mínimo 4 pontos, bem espalhados.",
             "As linhas amarelas têm de bater",
             "nas linhas do relvado.",
-            "",
+            "Jogo inteiro: calibra 2 ou 3 imagens da câmara",
+            "principal (lado esquerdo, meio e lado direito).",
             "←/→: 1 s   Shift: 10 s   ,/.: 1 imagem",
             "Backspace: apagar o último par",
             "Delete: limpar esta imagem",
-            "S: guardar   Esc: guardar e sair",
+            "S: guardar   Esc: guardar e continuar",
         ]
         for linha in ajuda:
             self.ecra.blit(self.f_pequena.render(linha, True, TEXTO_FRACO), (x0, y))

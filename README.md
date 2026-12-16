@@ -12,6 +12,21 @@ Funciona com duas fontes de dados:
 - **Um vídeo teu:** o programa deteta jogadores e bola, separa as equipas pela cor
   da camisola e passa tudo para o quadro, com o vídeo anotado por cima.
 
+## Sem terminal (Windows)
+
+1. Instala o Python a partir de https://www.python.org/downloads/ e marca
+   **"Add python.exe to PATH"** no primeiro ecrã do instalador.
+2. Na pasta do programa, faz duplo clique em **`instalar.bat`** (só da primeira vez;
+   descarrega cerca de 1 GB).
+3. Faz duplo clique em **`Quadro Tatico.bat`**. Abre-se um menu com:
+   - **Analisar um vídeo…**: escolhes o ficheiro na janela normal do Windows,
+     calibras o campo, escolhes os nomes das equipas e qual analisar, e o
+     programa processa o vídeo com uma barra de progresso. No fim abre o quadro.
+   - **Abrir uma análise guardada…**: um ficheiro `.npz` de um vídeo já processado.
+   - **Jogos de exemplo 1 e 2**.
+
+O resto deste README explica o mesmo pela linha de comandos.
+
 ## Instalar e correr
 
 Precisas de Python 3.10 ou mais recente.
@@ -32,6 +47,8 @@ python -m quadro_tatico --minuto 47         # começar ao minuto 47
 python -m quadro_tatico --modo 3            # começar no controlo do espaço
 python -m quadro_tatico --jogador 9         # começar com o jogador 9 selecionado
 python -m quadro_tatico --linha             # mostrar a linha defensiva
+python -m quadro_tatico --modo 5 --equipa 2 # estatísticas, a analisar a equipa 2
+python -m quadro_tatico --nomes "Petizes,Adversário"   # nomes das equipas
 python -m quadro_tatico --escala 8          # janela mais pequena (píxeis por metro)
 python -m quadro_tatico --minuto 12 --exportar clipe.mp4 --duracao 15   # só exportar
 ```
@@ -40,7 +57,8 @@ python -m quadro_tatico --minuto 12 --exportar clipe.mp4 --duracao 15   # só ex
 
 | Tecla / rato | O que faz |
 |---|---|
-| `1` a `4` (ou os botões) | Trajetos, forma da equipa, controlo do espaço, mapa de calor |
+| `1` a `5` (ou os botões) | Trajetos, forma da equipa, controlo do espaço, mapa de calor, estatísticas |
+| `T` (ou o botão "A analisar") | Trocar a equipa que estás a analisar |
 | `P` | Mostrar / esconder as setas dos passes |
 | `L` | Mostrar / esconder a linha defensiva de cada equipa |
 | `V` | Mostrar / esconder o vídeo (quando os dados vêm de um vídeo) |
@@ -66,6 +84,12 @@ python -m quadro_tatico --minuto 12 --exportar clipe.mp4 --duracao 15   # só ex
 - **Setas de passe:** os passes dos últimos 4 segundos, a desvanecer.
 - **Linha defensiva:** uma linha tracejada no jogador de campo mais recuado de cada
   equipa, e a distância dessa linha à própria baliza.
+- **Estatísticas:** tabela das duas equipas desde o início do jogo até ao momento
+  atual, com a equipa analisada destacada a amarelo:
+  - *Ataque:* posse, passes, média de passes por jogada, remates e remates à baliza,
+    ataques ao último terço e por onde (esquerda, centro, direita).
+  - *Defesa:* recuperações de bola, altura média da linha defensiva, área ocupada.
+  - *Físico:* distância percorrida pela equipa.
 
 ## Analisar um vídeo teu
 
@@ -73,9 +97,9 @@ python -m quadro_tatico --minuto 12 --exportar clipe.mp4 --duracao 15   # só ex
 
 - Uma câmara alta, de lado, que mostra uma boa parte do campo (como numa
   transmissão ou filmado da bancada). Pode rodar e fazer zoom.
-- Clipes curtos funcionam melhor: 10 a 60 segundos de jogo corrido.
-- Sem repetições nem mudanças de câmara. Se houver cortes, calibra uma imagem
-  de cada plano.
+- Pode ser um clipe ou o jogo inteiro (ver abaixo).
+- Repetições, grandes planos e outras câmaras são ignorados sozinhos: só conta a
+  câmara principal.
 - Usa vídeos teus ou com licença. Jogos transmitidos na TV e vídeos de outras
   pessoas têm direitos de autor.
 - O programa trabalha com ficheiros de vídeo (`.mp4`, `.mov`...), não com links.
@@ -125,6 +149,22 @@ No fim ficam ao lado do vídeo:
 - `lance.npz`: os dados para o quadro.
 - `lance_anotado.mp4`: o vídeo com uma elipse por baixo de cada jogador, a velocidade e a bola.
 
+### Jogo inteiro
+
+1. No calibrador, calibra **2 ou 3 imagens da câmara principal**: uma com a câmara
+   virada para a esquerda, outra para o meio, outra para a direita.
+2. Depois de cada corte (repetição, grande plano), o programa compara a imagem
+   nova com essas calibrações e, se for a câmara principal, recalibra-se sozinho.
+3. Para ir mais depressa, analisa só uma em cada 2 ou 3 imagens:
+
+```bash
+python -m quadro_tatico.video processar jogo.mp4 --passo 3 --nomes "Petizes,Adversário"
+```
+
+O intervalo deteta-se sozinho: quando as equipas trocam de campo, começa a 2.ª parte.
+Mesmo assim, sem placa gráfica NVIDIA, um jogo de 90 minutos com `--passo 3` pode
+levar várias horas. Os nomes vão pela ordem: primeiro a equipa de camisola mais clara.
+
 Para voltar a abrir mais tarde:
 
 ```bash
@@ -160,7 +200,9 @@ python -m quadro_tatico --ficheiro "C:\caminho\para\lance.npz"
 `python -m testes.video_sintetico` gera um vídeo com câmara a rodar e a fazer zoom
 a partir de 12 s de um jogo da Metrica, processa-o e compara com as posições
 verdadeiras. Resultado atual: erro de posição mediano de 0,11 m (95% abaixo de
-0,3 m) e todas as equipas certas. Este teste usa as caixas verdadeiras dos
+0,3 m) e todas as equipas certas. Com `--cortes`, junta 1,6 s de outra câmara a
+meio: o programa ignora esse troço e recalibra-se sozinho depois dele (erro
+mediano de 0,29 m). Este teste usa as caixas verdadeiras dos
 jogadores em vez do YOLO, por isso mede o resto do processamento, não a deteção.
 
 ## Como são feitas as estimativas
@@ -176,6 +218,19 @@ Tudo é calculado só a partir das posições, por isso são estimativas:
 No jogo 1 esta regra conta 806 passes. Os eventos anotados à mão pela Metrica
 têm 799, por isso a estimativa anda perto.
 
+Na tabela de estatísticas:
+
+- **Jogada:** uma sequência de posse da mesma equipa. A média de passes por jogada
+  é o total de passes a dividir pelo número de jogadas.
+- **Remate:** a bola é chutada com força (mais de 30 km/h) a menos de 32 m da
+  baliza adversária e na direção dela. É **à baliza** se a trajetória passar entre
+  os postes. No jogo 1 dá 14 remates (7 à baliza) e 8 (4); os eventos da Metrica
+  têm 18 (7) e 6 (3). É a estatística menos fiável.
+- **Ataque:** a equipa entra no último terço com a bola. O lado é onde entrou.
+- **Recuperação:** a equipa ganha a bola ao adversário (sem contar perdas de
+  menos de 1 s).
+- **Linha defensiva:** distância média do jogador de campo mais recuado à própria baliza.
+
 ## Ficheiros
 
 - `quadro_tatico/dados.py`: descarrega e lê os dados, passa as coordenadas para metros.
@@ -184,6 +239,7 @@ têm 799, por isso a estimativa anda perto.
 - `quadro_tatico/visor.py`: a janela Pygame e o desenho do campo.
 - `quadro_tatico/exportar.py`: clipes verticais 1080x1920.
 - `quadro_tatico/__main__.py`: arranque e opções.
+- `quadro_tatico/inicio.py`: o menu inicial (o que abre `Quadro Tatico.bat`).
 - `quadro_tatico/video/`: do vídeo aos dados (calibrar, detetar, câmara, equipas, processar).
 - `testes/video_sintetico.py`: teste do processamento de vídeo.
 

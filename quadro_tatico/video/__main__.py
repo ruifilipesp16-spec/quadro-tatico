@@ -1,7 +1,9 @@
 """Do vídeo ao quadro tático.
 
   python -m quadro_tatico.video calibrar VIDEO
-  python -m quadro_tatico.video processar VIDEO [--inicio S] [--fim S] [--abrir]
+  python -m quadro_tatico.video processar VIDEO [--inicio S] [--fim S] [--passo N] [--abrir]
+
+Ou, sem terminal: python -m quadro_tatico.inicio (ou duplo clique em "Quadro Tatico.bat").
 """
 
 from __future__ import annotations
@@ -30,6 +32,10 @@ def main() -> None:
                    help="modelo YOLO (yolo11n.pt é mais rápido, yolo11m.pt mais preciso, "
                         "ou um modelo treinado para futebol)")
     r.add_argument("--tamanho", type=int, default=1280, help="tamanho da imagem para o YOLO")
+    r.add_argument("--passo", type=int, default=1,
+                   help="analisar só uma em cada N imagens (2 ou 3 para um jogo inteiro: muito mais rápido)")
+    r.add_argument("--nomes", type=str, default=None,
+                   help='nomes das equipas: primeiro a de camisola mais clara, por exemplo "Petizes,Adversário"')
     r.add_argument("--sem-anotado", action="store_true", help="não gravar o vídeo anotado")
     r.add_argument("--abrir", action="store_true", help="abrir o quadro no fim")
     args = p.parse_args()
@@ -53,7 +59,8 @@ def main() -> None:
     print(f"A carregar o modelo {args.modelo} (na primeira vez descarrega-o)...")
     detetor = DetetorYOLO(args.modelo, args.tamanho)
     saida = processar(args.video, calib, args.saida, detetor, args.inicio, args.fim,
-                      anotar=not args.sem_anotado)
+                      anotar=not args.sem_anotado, passo=args.passo,
+                      nomes=[x.strip() for x in args.nomes.split(",")][:2] if args.nomes else None)
     print(f"\nPara abrir no quadro:\n  python -m quadro_tatico --ficheiro \"{saida}\"")
     if args.abrir:
         import sys

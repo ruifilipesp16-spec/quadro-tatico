@@ -58,6 +58,35 @@ def _reamostrar(tv: np.ndarray, valores: np.ndarray, t: np.ndarray, lacuna_max: 
     return res
 
 
+def _detetar_partes(t: np.ndarray, pos: np.ndarray, equipa: np.ndarray) -> np.ndarray:
+    """1.ª e 2.ª parte: as equipas trocam de campo ao intervalo.
+
+    Compara, minuto a minuto, a posição média das duas equipas. Se a ordem
+    se inverter de forma duradoura (pelo menos 10 minutos), começa a 2.ª parte.
+    """
+    periodo = np.ones(len(t), dtype=np.int8)
+    if t[-1] < 30 * 60:
+        return periodo
+    minutos = (t // 60).astype(int)
+    sinais = []
+    for m in range(minutos.max() + 1):
+        sel = minutos == m
+        with np.errstate(all="ignore"):
+            d = np.nanmean(pos[sel][:, equipa == 0, 0]) - np.nanmean(pos[sel][:, equipa == 1, 0])
+        sinais.append(np.sign(d) if not np.isnan(d) else 0)
+    sinais = np.array(sinais)
+    validos = np.flatnonzero(sinais != 0)
+    if len(validos) < 20:
+        return periodo
+    primeiro = sinais[validos[0]]
+    for i, m in enumerate(validos):
+        seguintes = sinais[validos[i:i + 10]]
+        if len(seguintes) >= 10 and (seguintes == -primeiro).mean() >= 0.8:
+            periodo[minutos >= m] = 2
+            break
+    return periodo
+
+
 def _escritor_video(caminho: Path, largura: int, altura: int, fps: float):
     import imageio_ffmpeg
     w = imageio_ffmpeg.write_frames(str(caminho), (largura, altura), fps=fps, codec="libx264",
@@ -67,11 +96,24 @@ def _escritor_video(caminho: Path, largura: int, altura: int, fps: float):
 
 
 def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=None,
-              inicio: float = 0.0, fim: float | None = None, anotar: bool = True) -> Path:
+              inicio: float = 0.0, fim: float | None = None, anotar: bool = True,
+              passo: int = 1, progresso=None, nomes: list[str] | None = None) -> Path:
+    """Processa o vídeo e grava o ficheiro para o quadro.
+
+    passo: analisar só uma em cada `passo` imagens (2 = metade do tempo).
+    progresso: função opcional progresso(fração 0..1, texto), para mostrar o avanço.
+    """
     video = Path(video)
     saida = Path(saida) if saida else video.with_suffix(".npz")
+    passo = max(1, int(passo))
+
+    def avisar(fracao, texto):
+        if progresso:
+            progresso(fracao, texto)
+
     if detetor is None:
         from .detetar import DetetorYOLO
+        avisar(0.0, "A carregar o modelo de deteção...")
         detetor = DetetorYOLO()
 
     cap = cv2.VideoCapture(str(video))
@@ -84,44 +126,79 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     i0 = int(round(inicio * fps_v))
     i1 = total_v if fim is None else min(total_v, int(round(fim * fps_v)))
 
-    calibradas = {c - i0: H for c, H in camara.ler_calibracao(calibracao).items() if i0 <= c < i1}
-    if not calibradas:
-        raise SystemExit("Não há nenhuma imagem calibrada dentro do troço a processar. "
+    todas_calibradas = camara.ler_calibracao(calibracao)
+    if not todas_calibradas:
+        raise SystemExit("A calibração não tem nenhuma imagem com 4 pontos ou mais. "
                          "Corre primeiro: python -m quadro_tatico.video calibrar " + str(video))
+    biblioteca = camara.BibliotecaCalibracoes(str(video), todas_calibradas, largura)
 
     # ---------- 1. passagem pelo vídeo ----------
-    print(f"A analisar {i1 - i0} imagens de {video.name} ({largura}x{altura}, {fps_v:.0f} imagens/s)...")
+    a_analisar = list(range(i0, i1, passo))
+    print(f"A analisar {len(a_analisar)} imagens de {video.name} "
+          f"({largura}x{altura}, {fps_v:.0f} imagens/s{', 1 em cada ' + str(passo) if passo > 1 else ''})...")
     cap.set(cv2.CAP_PROP_POS_FRAMES, i0)
     seguidor = camara.SeguidorCamara(largura)
-    relativas: list[np.ndarray | None] = []
+    globais: list[np.ndarray | None] = []
     deteccoes: list[tuple[np.ndarray, tuple | None]] = []
+    calibradas: dict[int, np.ndarray] = {}
     cores = defaultdict(list)
+    plano_calibrado = False
+    ultima_tentativa = -10**9
+    tentar_cada = max(1, int(round(fps_v / passo / 2)))   # tentar recalibrar a cada meio segundo
+    auto = 0
     t_ini = time.time()
-    for k in range(i1 - i0):
+    atual = i0
+    for k, imagem in enumerate(a_analisar):
+        while atual < imagem:
+            cap.grab()
+            atual += 1
         ok, img = cap.read()
+        atual += 1
         if not ok:
             break
         pessoas, bola = detetor(img)
-        relativas.append(seguidor.proxima(img, pessoas[:, 1:5] if len(pessoas) else np.zeros((0, 4))))
+        caixas = pessoas[:, 1:5] if len(pessoas) else np.zeros((0, 4))
+        g = seguidor.proxima(img, caixas)
+        globais.append(g)
         deteccoes.append((pessoas, bola))
-        if k % 2 == 0:
+        if g is None:                       # plano novo (início ou corte de câmara)
+            plano_calibrado = False
+            ultima_tentativa = -10**9
+        if imagem in todas_calibradas:
+            calibradas[k] = todas_calibradas[imagem]
+            plano_calibrado = True
+        elif not plano_calibrado and k - ultima_tentativa >= tentar_cada:
+            ultima_tentativa = k
+            H = biblioteca.calibrar(img, caixas)
+            if H is not None:
+                calibradas[k] = H
+                plano_calibrado = True
+                auto += 1
+        if k % max(1, 2 // passo) == 0:
             for p in pessoas:
                 c = equipas.cor_camisola(img, p[1:5])
                 if c is not None:
                     cores[int(p[0])].append(c)
         if k % 25 == 0 and k:
             passou = time.time() - t_ini
-            falta = passou / k * (i1 - i0 - k)
-            print(f"  {k}/{i1 - i0} imagens, faltam cerca de {falta / 60:.1f} min", end="\r")
+            falta = passou / k * (len(a_analisar) - k)
+            texto = f"{k}/{len(a_analisar)} imagens, " + (f"faltam cerca de {falta / 60:.0f} min" if falta >= 60 else "falta menos de 1 min")
+            print("  " + texto, end="\r")
+            avisar(0.9 * k / len(a_analisar), texto)
     cap.release()
     n_v = len(deteccoes)
     print(" " * 60, end="\r")
 
     # ---------- 2. câmara ----------
-    homografias = camara.encadear(relativas, calibradas)
+    homografias = camara.encadear(globais, calibradas)
     cobertas = int((~np.isnan(homografias[:, 0, 0])).sum())
-    cortes = sum(1 for h in relativas[1:] if h is None)
-    print(f"Câmara seguida em {cobertas} de {n_v} imagens ({cortes} cortes ou perdas de seguimento).")
+    planos = sum(1 for h in globais if h is None)
+    print(f"Câmara: {planos} planos, {auto} calibrados sozinhos; campo conhecido em "
+          f"{cobertas} de {n_v} imagens ({cobertas / max(n_v, 1) * 100:.0f}%).")
+    if cobertas == 0:
+        raise SystemExit("Nenhuma imagem ficou calibrada. Calibra uma imagem da câmara principal "
+                         "dentro do troço que estás a processar.")
+    avisar(0.92, "A juntar as posições...")
 
     # ---------- 3. equipas e posições ----------
     equipa_de, cores_rgb = equipas.agrupar(cores)
@@ -159,14 +236,15 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     bola_v[fora_b] = np.nan
 
     # Passar para 25 imagens por segundo e suavizar.
-    tv = np.arange(n_v) / fps_v
+    tv = np.arange(n_v) * passo / fps_v
     t = np.arange(0, tv[-1] + 1e-9, 1 / FPS)
-    pos = np.stack([_reamostrar(tv, pos_v[:, j], t, 0.5) for j in range(len(ids))], axis=1)
+    lacuna = max(0.5, 1.5 * passo / fps_v)
+    pos = np.stack([_reamostrar(tv, pos_v[:, j], t, lacuna) for j in range(len(ids))], axis=1)
     pos = _suavizar(pos, 7)
     bola = _suavizar(_reamostrar(tv, bola_v, t, 1.0), 3)
 
     jogo = Jogo(
-        periodo=np.ones(len(t), dtype=np.int8),
+        periodo=_detetar_partes(t, pos, np.array([equipa_de[i] for i in ids])),
         tempo=t,
         pos=pos.astype(np.float32),
         bola=bola.astype(np.float32),
@@ -175,35 +253,41 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
         guarda_redes=np.zeros(len(ids), dtype=bool),
         titulo=video.stem,
         cores=cores_rgb,
+        nomes=nomes,
     )
 
     # ---------- 4. vídeo anotado e ficheiro ----------
     if anotar:
         anotado = saida.with_name(saida.stem + "_anotado.mp4")
         print(f"A gravar o vídeo anotado em {anotado}...")
+        avisar(0.94, "A gravar o vídeo anotado...")
         est = analise.calcular(jogo)
-        _anotar(video, anotado, i0, deteccoes, coluna, jogo, est, fps_v, largura, altura)
+        _anotar(video, anotado, i0, deteccoes, coluna, jogo, est, fps_v, largura, altura, passo)
         jogo.video = anotado.name
     else:
         jogo.video = None
     guardar_ficheiro(jogo, saida)
     print(f"Dados guardados em {saida}")
+    avisar(1.0, "Pronto")
     return saida
 
 
 def _anotar(video: Path, destino: Path, i0: int, deteccoes, coluna, jogo: Jogo,
-            est: analise.Estatisticas, fps_v: float, largura: int, altura: int) -> None:
+            est: analise.Estatisticas, fps_v: float, largura: int, altura: int, passo: int = 1) -> None:
     cap = cv2.VideoCapture(str(video))
     cap.set(cv2.CAP_PROP_POS_FRAMES, i0)
-    escritor = _escritor_video(destino, largura, altura, fps_v)
+    escritor = _escritor_video(destino, largura, altura, fps_v / passo)
     cores_bgr = [tuple(int(v) for v in c[::-1]) for c in (jogo.cores or [(245, 245, 245), (96, 160, 255)])]
     amarelo = (64, 214, 247)
     escala = altura / 720
     for k, (pessoas, bola) in enumerate(deteccoes):
+        if k:
+            for _ in range(passo - 1):
+                cap.grab()
         ok, img = cap.read()
         if not ok:
             break
-        f = min(int(round(k / fps_v * FPS)), jogo.n_imagens - 1)
+        f = min(int(round(k * passo / fps_v * FPS)), jogo.n_imagens - 1)
         for p in pessoas:
             j = coluna.get(int(p[0]))
             if j is None:

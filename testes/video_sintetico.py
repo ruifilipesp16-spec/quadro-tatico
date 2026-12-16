@@ -88,7 +88,8 @@ def _proj(P, xyz):
     return p[:2] / p[2], p[2]
 
 
-def gerar(pasta: Path, minuto: float = 12.0, segundos: float = 12.0):
+def gerar(pasta: Path, minuto: float = 12.0, segundos: float = 12.0, corte: tuple | None = None):
+    """corte=(a, b): entre as imagens a e b mostra outra câmara (um grande plano sem campo)."""
     jogo = dados.carregar(1)
     f0 = int(np.searchsorted(jogo.tempo, minuto * 60))
     n = int(segundos * dados.FPS)
@@ -111,7 +112,17 @@ def gerar(pasta: Path, minuto: float = 12.0, segundos: float = 12.0):
     cores = [COR_CASA if e == 0 else COR_FORA for e in jogo.equipa]
     for j in np.flatnonzero(jogo.guarda_redes):
         cores[j] = COR_GR
+    rng_corte = np.random.default_rng(5)
+    outra = cv2.GaussianBlur(rng_corte.integers(0, 255, (H, W, 3), dtype=np.uint8), (0, 0), 6)
     for k in range(n):
+        if corte and corte[0] <= k < corte[1]:
+            img = np.roll(outra, 3 * (k - corte[0]), axis=1)   # grande plano a mexer
+            escritor.write(img)
+            verdade["pos"].append(np.full_like(pos[k], np.nan).tolist())
+            verdade["caixas"].append([])
+            verdade["bola"].append(None)
+            verdade["H"].append(None)
+            continue
         focal = 1500 + 250 * np.sin(k / n * np.pi)   # zoom que vai e volta
         P = _camara(np.array([alvo_x[k], 30.0, 0.0]), focal)
         Hc = P[:, [0, 1, 3]]                          # metros (z=0) -> píxeis
@@ -183,10 +194,17 @@ class DetetorPerfeito:
 
 
 def main() -> int:
-    pasta = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp())
-    pasta.mkdir(parents=True, exist_ok=True)
+    pasta = Path(tempfile.mkdtemp())
     print(f"A gerar o vídeo sintético em {pasta}...")
-    video, equipa_real, n_pontos = gerar(pasta)
+    cortes = "--cortes" in sys.argv
+    if cortes:
+        sys.argv.remove("--cortes")
+    pasta = Path(sys.argv[1]) if len(sys.argv) > 1 else pasta
+    pasta.mkdir(parents=True, exist_ok=True)
+    corte = (110, 150) if cortes else None
+    if corte:
+        print(f"Com um corte para outra câmara entre as imagens {corte[0]} e {corte[1]}.")
+    video, equipa_real, n_pontos = gerar(pasta, corte=corte)
     print(f"Calibração com {n_pontos} pontos na imagem 0.")
     verdade = json.loads((pasta / "verdade.json").read_text())
     saida = processar.processar(video, pasta / "sintetico.calib.json", detetor=DetetorPerfeito(verdade))
@@ -201,14 +219,22 @@ def main() -> int:
             continue
         total += 1
         certas += int((jogo.equipa[j] == 0) == (equipa_real[col] == 0))
-        d = np.linalg.norm(jogo.pos[:, j] - real[:len(jogo.tempo), col], axis=1)
+        with np.errstate(invalid="ignore"):
+            d = np.linalg.norm(jogo.pos[:, j] - real[:len(jogo.tempo), col], axis=1)
         erros.append(d[~np.isnan(d)])
     erros = np.concatenate(erros)
     print(f"Jogadores no quadro: {total} (equipas certas: {certas}/{total})")
     print(f"Erro de posição: mediana {np.median(erros):.2f} m, 95% abaixo de {np.percentile(erros, 95):.2f} m")
-    metade = len(jogo.tempo) // 2
+    if corte:
+        depois = np.isfinite(jogo.pos[corte[1] + 5:, :, 0]).any(axis=1).mean()
+        durante = np.isfinite(jogo.pos[corte[0] + 15:corte[1] - 15, :, 0]).any(axis=1).mean()
+        print(f"Depois do corte, imagens com jogadores: {depois * 100:.0f}% (devia ser ~100%)")
+        print(f"Durante o corte, imagens com jogadores: {durante * 100:.0f}% (devia ser 0%)")
+        ok_corte = depois > 0.95 and durante < 0.05
+    else:
+        ok_corte = True
     print(f"Cores das equipas: {jogo.cores}")
-    ok = np.median(erros) < 1.0 and certas >= total - 1 and total >= 18
+    ok = ok_corte and np.median(erros) < 1.0 and certas >= total - 1 and total >= 18
     print("RESULTADO:", "OK" if ok else "FALHOU")
     return 0 if ok else 1
 

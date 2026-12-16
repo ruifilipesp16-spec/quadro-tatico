@@ -154,3 +154,45 @@ def projetar(H: np.ndarray, pontos: np.ndarray) -> np.ndarray:
         return np.full((len(pontos), 2), np.nan)
     p = cv2.perspectiveTransform(np.asarray(pontos, np.float64).reshape(-1, 1, 2), H)
     return p.reshape(-1, 2)
+
+
+class BibliotecaCalibracoes:
+    """As imagens calibradas à mão, prontas para recalibrar planos novos sozinho.
+
+    A câmara principal de uma transmissão está sempre no mesmo sítio: qualquer
+    imagem dela relaciona-se com uma imagem calibrada por uma homografia, desde
+    que mostrem uma parte do campo em comum. Depois de um corte, a imagem nova
+    é comparada com as calibradas; se houver pontos suficientes em comum, fica
+    calibrada. Grandes planos e outras câmaras não batem com nenhuma e ficam de fora.
+    """
+
+    MIN_PONTOS = 60
+
+    def __init__(self, video: str, calibradas: dict[int, np.ndarray], largura_video: int):
+        self.aux = SeguidorCamara(largura_video)
+        self.entradas = []
+        cap = cv2.VideoCapture(str(video))
+        for imagem, H in sorted(calibradas.items()):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, imagem)
+            ok, img = cap.read()
+            if not ok:
+                continue
+            kp, desc = self.aux._preparar(img, np.zeros((0, 4)))
+            if desc is not None:
+                self.entradas.append((imagem, kp, desc, H))
+        cap.release()
+
+    def calibrar(self, img: np.ndarray, caixas: np.ndarray) -> np.ndarray | None:
+        """Homografia píxel -> metros para esta imagem, ou None se não bater com nenhuma."""
+        if not self.entradas:
+            return None
+        kp, desc = self.aux._preparar(img, caixas)
+        melhor = None
+        for _, kp2, desc2, H_cal in self.entradas:
+            H, n = self.aux._comparar(kp, desc, kp2, desc2)
+            if H is not None and n >= self.MIN_PONTOS and (melhor is None or n > melhor[0]):
+                melhor = (n, H_cal @ H)
+        if melhor is None:
+            return None
+        H = melhor[1]
+        return H / H[2, 2]
