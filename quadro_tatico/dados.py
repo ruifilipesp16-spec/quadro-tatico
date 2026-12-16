@@ -32,6 +32,7 @@ class Jogo:
     guarda_redes: np.ndarray # (J,) True para o guarda-redes
     video: str | None = None # vídeo original, quando os dados vêm de um vídeo
     titulo: str = ""
+    cores: list | None = None  # cores RGB das duas equipas (das camisolas, quando vêm de vídeo)
 
     @property
     def n_imagens(self) -> int:
@@ -102,7 +103,8 @@ def guardar_ficheiro(jogo: Jogo, caminho: Path) -> None:
     np.savez(caminho, periodo=jogo.periodo, tempo=jogo.tempo, pos=jogo.pos.astype(np.float32),
              bola=jogo.bola.astype(np.float32), equipa=jogo.equipa, numero=np.array(jogo.numero),
              guarda_redes=jogo.guarda_redes, video=np.array(jogo.video or ""),
-             titulo=np.array(jogo.titulo))
+             titulo=np.array(jogo.titulo),
+             cores=np.array(jogo.cores if jogo.cores else np.zeros((0, 3)), dtype=np.int16))
 
 
 def carregar_ficheiro(caminho: Path) -> Jogo:
@@ -117,4 +119,5 @@ def carregar_ficheiro(caminho: Path) -> Jogo:
         video = ""
     return Jogo(d["periodo"], d["tempo"], d["pos"], d["bola"], d["equipa"],
                 [str(n) for n in d["numero"]], d["guarda_redes"],
-                video=video or None, titulo=str(d["titulo"]) if "titulo" in d else "")
+                video=video or None, titulo=str(d["titulo"]) if "titulo" in d else "",
+                cores=[tuple(int(v) for v in c) for c in d["cores"]] if "cores" in d and len(d["cores"]) == 2 else None)

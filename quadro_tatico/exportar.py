@@ -31,6 +31,7 @@ class Reel:
         self.f_grande = _fonte(44)
         self.f_media = _fonte(34)
         self.f_mono = _fonte(30, mono=True)
+        self.passo = 78
         self.fundo = pygame.Surface((LARGURA_R, ALTURA_R))
         for y in range(ALTURA_R):
             t = min(1.0, y / 900)
@@ -43,29 +44,31 @@ class Reel:
             x = 600 + i * 210
             pygame.draw.circle(sup, COR_EQUIPA[i], (x, y + 26), 11)
             sup.blit(self.f_grande.render(val, True, COR_EQUIPA[i]), (x + 24, y))
-        return y + 78
+        return y + self.passo
 
     def imagem(self, estado: Estado, inicio: int, fim: int) -> pygame.Surface:
         f = int(estado.imagem)
         sup = self.fundo.copy()
+        com_video = bool(self.video and estado.video)
         t = self.f_titulo.render(MODOS[estado.modo], True, AMARELO)
-        sup.blit(t, t.get_rect(center=(LARGURA_R // 2, 150)))
+        sup.blit(t, t.get_rect(center=(LARGURA_R // 2, 110 if com_video else 150)))
 
-        y = 260
-        if self.video and estado.video:
-            alt = int(LARGURA_R * self.video.altura / self.video.largura)
+        if com_video:
+            # Vídeo e quadro ocupam quase tudo: espaços mais curtos.
+            y, espaco, self.passo = 190, 28, 62
+            alt = min(int(LARGURA_R * self.video.altura / self.video.largura), 680)
             img = self.video.obter(float(self.jogo.tempo[f]), (LARGURA_R, alt))
             if img is not None:
                 sup.blit(img, (0, y))
-            y += alt + 50
+            y += alt + espaco
         else:
-            y += 340
+            y, espaco, self.passo = 600, 50, 78
 
         campo = self.desenho.campo(estado)
         sup.blit(campo, (30, y))
-        y += campo.get_height() + 50
+        y += campo.get_height() + espaco
         pygame.draw.line(sup, (90, 70, 100), (90, y), (LARGURA_R - 90, y), 2)
-        y += 40
+        y += espaco
 
         r = analise.resumo_janela(self.est, f - MINUTOS_ESTATISTICAS * 60 * FPS, f)
         y = self._stat(sup, y, "Posse", f"{r['posse'][0]:.0f}%", f"{r['posse'][1]:.0f}%")
@@ -85,7 +88,7 @@ class Reel:
             sup.blit(self.f_grande.render(vel, True, AMARELO), (600, y))
 
         # Barra de tempo do clipe
-        yb = ALTURA_R - 110
+        yb = ALTURA_R - 70
         sup.blit(self.f_media.render("REPLAY", True, TEXTO), (60, yb - 20))
         barra = pygame.Rect(260, yb - 3, 520, 6)
         pygame.draw.rect(sup, (90, 80, 105), barra, border_radius=3)

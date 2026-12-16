@@ -30,7 +30,7 @@ TEXTO_FRACO = (160, 150, 175)
 AMARELO = (247, 214, 64)
 CASA = (245, 245, 245)
 FORA = (96, 160, 255)
-COR_EQUIPA = (CASA, FORA)
+COR_EQUIPA = [CASA, FORA]  # lista: muda para as cores das camisolas quando os dados vêm de vídeo
 ESPACO_EQUIPA = ((214, 178, 84), (64, 118, 196))
 NOME_EQUIPA = ("Casa", "Fora")
 
@@ -68,6 +68,23 @@ def _rampa_calor() -> np.ndarray:
     ], dtype=float)
     x = np.linspace(0, 1, 256)
     return np.stack([np.interp(x, paragens, cores[:, c]) for c in range(4)], axis=1).astype(np.uint8)
+
+
+def usar_cores(jogo: Jogo) -> None:
+    """Usa as cores das camisolas, clareando as muito escuras para se verem na relva."""
+    if not jogo.cores:
+        COR_EQUIPA[:] = [CASA, FORA]
+        return
+    novas = []
+    for c in jogo.cores:
+        c = np.array(c, dtype=float)
+        lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+        if lum < 110:
+            c = c + (255 - c) * (110 - lum) / 145
+        novas.append(tuple(int(v) for v in np.clip(c, 0, 255)))
+    if np.abs(np.array(novas[0]) - np.array(novas[1])).sum() < 60:
+        novas = [CASA, FORA]
+    COR_EQUIPA[:] = novas
 
 
 def para_bytes(sup: pygame.Surface) -> bytes:
@@ -133,6 +150,7 @@ class Desenho:
         self.jogo = jogo
         self.est = est
         self.k = k
+        usar_cores(jogo)
         self.tamanho = (int(COMPRIMENTO * k), int(LARGURA * k))
         self.fundo = self._desenhar_campo()
         self.controlo = analise.ControloEspaco(resolucao=0.5)
