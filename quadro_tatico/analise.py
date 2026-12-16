@@ -27,7 +27,7 @@ class Estatisticas:
     dono: np.ndarray            # (F,) índice do jogador com a bola, -1 se ninguém
     posse_acum: np.ndarray      # (F+1, 2) imagens de posse acumuladas por equipa
     passes_acum: np.ndarray     # (F+1, 2) passes acumulados por equipa
-    passes: list[tuple[int, int, int]]  # (imagem, de, para)
+    passes: list[tuple[int, int, int, int]]  # (imagem da saída, imagem da receção, de, para)
     distancia_acum: np.ndarray  # (F+1, J) metros percorridos
 
 
@@ -61,7 +61,8 @@ def calcular(jogo: Jogo) -> Estatisticas:
     dono = np.full(n, -1, dtype=np.int16)
     posse = np.zeros((n + 1, 2), dtype=np.int32)
     passes_acum = np.zeros((n + 1, 2), dtype=np.int32)
-    passes: list[tuple[int, int, int]] = []
+    passes: list[tuple[int, int, int, int]] = []
+    ultimo_toque = -1
 
     atual = -1
     candidato, contagem = -1, 0
@@ -71,15 +72,18 @@ def calcular(jogo: Jogo) -> Estatisticas:
             atual, candidato, contagem = -1, -1, 0
         elif perto[i]:
             j = int(mais_perto[i])
+            if j == atual:
+                ultimo_toque = i
             if j == candidato:
                 contagem += 1
             else:
                 candidato, contagem = j, 1
             if contagem >= IMAGENS_ESTAVEIS and j != atual:
                 if atual >= 0 and equipa[atual] == equipa[j]:
-                    passes.append((i, atual, j))
+                    passes.append((ultimo_toque, i - IMAGENS_ESTAVEIS + 1, atual, j))
                     passes_acum[i + 1, equipa[j]] += 1
                 atual = j
+                ultimo_toque = i
         dono[i] = atual
         if atual >= 0:
             posse[i + 1, equipa[atual]] += 1
@@ -147,3 +151,27 @@ def mapa_calor(pos: np.ndarray, resolucao: float = 0.5, suavizar: float = 2.0) -
     h = gaussian_filter(h, suavizar / resolucao)
     m = h.max()
     return h / m if m > 0 else h
+
+
+def linhas_defensivas(pos: np.ndarray, equipa: np.ndarray, guarda_redes: np.ndarray):
+    """Para cada equipa: (x da linha defensiva, lado que defende 'esq'/'dir').
+
+    A linha é o jogador de campo mais recuado. O lado que cada equipa defende
+    vem da posição média: quem está mais à esquerda defende a baliza da esquerda.
+    """
+    medias = []
+    for e in (0, 1):
+        p = pos[(equipa == e) & ~guarda_redes]
+        p = p[~np.isnan(p).any(axis=1)]
+        medias.append(p[:, 0].mean() if len(p) else np.nan)
+    res = []
+    for e in (0, 1):
+        p = pos[(equipa == e) & ~guarda_redes]
+        p = p[~np.isnan(p).any(axis=1)]
+        if len(p) == 0 or np.isnan(medias).any():
+            res.append(None)
+            continue
+        esquerda = medias[e] < medias[1 - e]
+        x = float(p[:, 0].min() if esquerda else p[:, 0].max())
+        res.append((x, "esq" if esquerda else "dir"))
+    return res

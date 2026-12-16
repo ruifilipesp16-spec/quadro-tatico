@@ -30,6 +30,8 @@ class Jogo:
     equipa: np.ndarray       # (J,) 0 = casa, 1 = fora
     numero: list[str]        # (J,) número da camisola
     guarda_redes: np.ndarray # (J,) True para o guarda-redes
+    video: str | None = None # vídeo original, quando os dados vêm de um vídeo
+    titulo: str = ""
 
     @property
     def n_imagens(self) -> int:
@@ -94,3 +96,25 @@ def carregar(jogo: int = 1) -> Jogo:
              bola=bola.astype(np.float32), equipa=equipa, numero=np.array(numero),
              guarda_redes=gr)
     return carregar(jogo)
+
+
+def guardar_ficheiro(jogo: Jogo, caminho: Path) -> None:
+    np.savez(caminho, periodo=jogo.periodo, tempo=jogo.tempo, pos=jogo.pos.astype(np.float32),
+             bola=jogo.bola.astype(np.float32), equipa=jogo.equipa, numero=np.array(jogo.numero),
+             guarda_redes=jogo.guarda_redes, video=np.array(jogo.video or ""),
+             titulo=np.array(jogo.titulo))
+
+
+def carregar_ficheiro(caminho: Path) -> Jogo:
+    """Lê um ficheiro .npz gerado a partir de um vídeo (python -m quadro_tatico.video)."""
+    caminho = Path(caminho)
+    d = np.load(caminho, allow_pickle=False)
+    video = str(d["video"]) if "video" in d else ""
+    if video and not Path(video).is_absolute():
+        video = str((caminho.parent / video).resolve())
+    if video and not Path(video).exists():
+        print(f"Aviso: não encontrei o vídeo {video}; mostro só o quadro.")
+        video = ""
+    return Jogo(d["periodo"], d["tempo"], d["pos"], d["bola"], d["equipa"],
+                [str(n) for n in d["numero"]], d["guarda_redes"],
+                video=video or None, titulo=str(d["titulo"]) if "titulo" in d else "")
