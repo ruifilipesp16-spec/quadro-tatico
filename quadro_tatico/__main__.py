@@ -21,8 +21,10 @@ def main() -> None:
                    help="ficheiro .npz gerado a partir de um vídeo (python -m quadro_tatico.video)")
     p.add_argument("--minuto", type=float, default=0, help="minuto onde começar")
     p.add_argument("--escala", type=float, default=None, help="píxeis por metro (por omissão ajusta ao ecrã)")
-    p.add_argument("--modo", type=int, default=1, choices=(1, 2, 3, 4),
-                   help="1 trajetos, 2 forma da equipa, 3 controlo do espaço, 4 mapa de calor")
+    p.add_argument("--modo", type=int, default=1, choices=(1, 2, 3, 4, 5),
+                   help="1 trajetos, 2 forma da equipa, 3 controlo do espaço, 4 mapa de calor, 5 estatísticas")
+    p.add_argument("--nomes", type=str, default=None, help='nomes das equipas, por exemplo "Petizes,Adversário"')
+    p.add_argument("--equipa", type=int, default=1, choices=(1, 2), help="equipa a analisar (1 ou 2)")
     p.add_argument("--jogador", type=str, default=None, help="número da camisola a selecionar")
     p.add_argument("--linha", action="store_true", help="mostrar a linha defensiva")
     p.add_argument("--sem-passes", action="store_true", help="esconder as setas de passe")
@@ -38,6 +40,10 @@ def main() -> None:
 
     from . import analise, dados
     jogo = dados.carregar_ficheiro(args.ficheiro) if args.ficheiro else dados.carregar(args.jogo)
+    if args.nomes:
+        partes = [x.strip() for x in args.nomes.split(",")]
+        if len(partes) == 2:
+            jogo.nomes = partes
     print("A calcular velocidades, posse e passes...")
     est = analise.calcular(jogo)
 
@@ -46,6 +52,7 @@ def main() -> None:
         modo=args.modo - 1,
         passes=not args.sem_passes,
         linha_def=args.linha,
+        analisada=args.equipa - 1,
     )
     if args.jogador is not None:
         if args.jogador in jogo.numero:

@@ -62,7 +62,13 @@ class Reel:
                 sup.blit(img, (0, y))
             y += alt + espaco
         else:
-            y, espaco, self.passo = 600, 50, 78
+            y, espaco, self.passo = (600 if estado.modo != 4 else 260), 50, 78
+
+        if estado.modo == 4:
+            # Estatísticas: a tabela ocupa o resto do ecrã.
+            self.desenho.campo(estado)
+            sup.blit(self.desenho.tabela(estado, (LARGURA_R - 60, ALTURA_R - y - 170)), (30, y))
+            return self._barra(sup, f, inicio, fim)
 
         campo = self.desenho.campo(estado)
         sup.blit(campo, (30, y))
@@ -87,7 +93,9 @@ class Reel:
             vel = "—" if np.isnan(v) else f"{v:.0f} km/h"
             sup.blit(self.f_grande.render(vel, True, AMARELO), (600, y))
 
-        # Barra de tempo do clipe
+        return self._barra(sup, f, inicio, fim)
+
+    def _barra(self, sup, f, inicio, fim):
         yb = ALTURA_R - 70
         sup.blit(self.f_media.render("REPLAY", True, TEXTO), (60, yb - 20))
         barra = pygame.Rect(260, yb - 3, 520, 6)

@@ -34,7 +34,7 @@ COR_EQUIPA = [CASA, FORA]  # lista: muda para as cores das camisolas quando os d
 ESPACO_EQUIPA = ((214, 178, 84), (64, 118, 196))
 NOME_EQUIPA = ("Casa", "Fora")
 
-MODOS = ("Trajetos", "Forma da equipa", "Controlo do espaço", "Mapa de calor")
+MODOS = ("Trajetos", "Forma da equipa", "Controlo do espaço", "Mapa de calor", "Estatísticas")
 SEGUNDOS_TRAJETO = 3
 SEGUNDOS_CALOR = 60
 SEGUNDOS_PASSE = 4
@@ -100,6 +100,7 @@ class Estado:
     passes: bool = True
     linha_def: bool = False
     video: bool = True
+    analisada: int = 0   # equipa que estou a analisar
 
 
 class LeitorVideo:
@@ -151,6 +152,9 @@ class Desenho:
         self.est = est
         self.k = k
         usar_cores(jogo)
+        self.eventos = analise.eventos_jogo(jogo, est)
+        self.f_tab = None
+        self._analisada = 0
         self.tamanho = (int(COMPRIMENTO * k), int(LARGURA * k))
         self.fundo = self._desenhar_campo()
         self.controlo = analise.ControloEspaco(resolucao=0.5)
@@ -218,7 +222,7 @@ class Desenho:
             pts = self.jogo.pos[ini:f + 1:2, selecionado]
             suave = 1.5
         else:
-            pts = self.jogo.pos[ini:f + 1:5].reshape(-1, 2)
+            pts = self.jogo.pos[ini:f + 1:5][:, self.jogo.equipa == self._analisada].reshape(-1, 2)
             suave = 1.2
         h = analise.mapa_calor(pts, resolucao=0.5, suavizar=suave)
         h = np.sqrt(h)
@@ -301,6 +305,12 @@ class Desenho:
     def campo(self, est: Estado) -> pygame.Surface:
         f = int(est.imagem)
         jogo = self.jogo
+        self._analisada = est.analisada
+        if est.modo == 4:
+            # Calcular na mesma forma e linhas para o painel, e desenhar a tabela.
+            self._formas(None, f)
+            self.linhas = analise.linhas_defensivas(jogo.pos[f], jogo.equipa, jogo.guarda_redes)
+            return self.tabela(est, self.tamanho)
         sup = self.fundo.copy()
 
         if est.modo == 2:
@@ -341,6 +351,86 @@ class Desenho:
             c = self.p(bx, by)
             pygame.draw.circle(sup, AMARELO, c, raio + 4, 3)
             pygame.draw.circle(sup, AMARELO, c, max(2, raio // 2))
+        return sup
+
+    def tabela(self, est: Estado, tamanho: tuple[int, int]) -> pygame.Surface:
+        """Estatísticas do jogo desde o início até ao momento atual, por equipa."""
+        f = int(est.imagem)
+        jogo = self.jogo
+        w, h = tamanho
+        sup = pygame.Surface(tamanho)
+        sup.fill((30, 21, 40))
+        r = analise.resumo_jogo(self.eventos, self.est, f)
+
+        def pct(v, tot):
+            return f"{v} ({v / tot * 100:.0f}%)" if tot else str(v)
+
+        def num(v, casas=0):
+            return "—" if v is None or (isinstance(v, float) and np.isnan(v)) else f"{v:.{casas}f}"
+
+        at = r["ataques"]
+        linhas: list[tuple[str, ...]] = [
+            ("#", "ATAQUE"),
+            ("Posse de bola", f"{r['posse'][0]:.0f}%", f"{r['posse'][1]:.0f}%"),
+            ("Passes", str(r["passes"][0]), str(r["passes"][1])),
+            ("Média de passes por jogada", num(r["media_passes"][0], 1), num(r["media_passes"][1], 1)),
+            ("Remates", str(r["remates"][0]), str(r["remates"][1])),
+            ("Remates à baliza", str(r["remates_baliza"][0]), str(r["remates_baliza"][1])),
+            ("Ataques (entradas no último terço)", str(at[0]), str(at[1])),
+        ]
+        for l, nome in enumerate(("Ataques pela esquerda", "Ataques pelo centro", "Ataques pela direita")):
+            linhas.append(("  " + nome, pct(r["ataques_lado"][0][l], at[0]), pct(r["ataques_lado"][1][l], at[1])))
+        linhas += [
+            ("#", "DEFESA"),
+            ("Recuperações de bola", str(r["recuperacoes"][0]), str(r["recuperacoes"][1])),
+            ("Remates sofridos", str(r["remates"][1]), str(r["remates"][0])),
+            ("Remates sofridos à baliza", str(r["remates_baliza"][1]), str(r["remates_baliza"][0])),
+            ("Linha defensiva média (m da baliza)", num(r["linha_def"][0]), num(r["linha_def"][1])),
+            ("Área média da equipa (m²)", num(r["area"][0]), num(r["area"][1])),
+            ("#", "FÍSICO"),
+            ("Distância percorrida (km)", num(r["distancia"][0], 1), num(r["distancia"][1], 1)),
+        ]
+        n_secoes = sum(1 for l in linhas if l[0] == "#")
+        unidades = 0.5 + 1.4 + 1.1 + (len(linhas) - n_secoes) + n_secoes * 1.25 + 0.4
+        alt = max(14, int(h / unidades))
+        # Letra pelo espaço vertical, mas sem passar a largura da coluna dos nomes.
+        tam = max(10, int(alt * 0.56))
+        mais_longo = max((l[0] for l in linhas if l[0] != "#"), key=len)
+        while tam > 10 and _fonte(tam, negrito=False).size(mais_longo)[0] > w * 0.55:
+            tam -= 1
+        if self.f_tab is None or self.f_tab[0] != tam:
+            self.f_tab = (tam, _fonte(tam, negrito=False), _fonte(tam), _fonte(int(tam * 1.15)))
+        _, f_n, f_b, f_t = self.f_tab
+        x_nome = int(w * 0.04)
+        x_col = [int(w * 0.60), int(w * 0.80)]
+        y = int(alt * 0.5)
+        sup.blit(f_t.render(f"Estatísticas do jogo  ·  até {_tempo(jogo.tempo[f])}", True, AMARELO), (x_nome, y))
+        y += int(alt * 1.4)
+        # Cabeçalho com os nomes; a equipa analisada fica destacada.
+        larg_col = int(w * 0.2)
+        for e in (0, 1):
+            rc = pygame.Rect(x_col[e] - int(w * 0.02), y - int(alt * 0.2), larg_col, int(alt * 1.0))
+            if e == est.analisada:
+                pygame.draw.rect(sup, AMARELO, rc, 2, border_radius=6)
+            pygame.draw.circle(sup, COR_EQUIPA[e], (x_col[e] + 5, y + alt // 3), max(4, tam // 3))
+            nome = jogo.nome(e)
+            fonte_nome = f_b if f_b.size(nome)[0] <= larg_col - 24 else f_n
+            while fonte_nome.size(nome)[0] > larg_col - 24 and len(nome) > 3:
+                nome = nome[:-2] + "…"
+            sup.blit(fonte_nome.render(nome, True, COR_EQUIPA[e]), (x_col[e] + 16, y))
+        y += int(alt * 1.1)
+        for linha in linhas:
+            if linha[0] == "#":
+                y += int(alt * 0.25)
+                sup.blit(f_b.render(linha[1], True, AMARELO), (x_nome, y))
+                pygame.draw.line(sup, (80, 62, 95), (x_nome, y + alt - 3), (w - x_nome, y + alt - 3))
+                y += alt
+                continue
+            sup.blit(f_n.render(linha[0], True, TEXTO), (x_nome, y))
+            for e in (0, 1):
+                cor = TEXTO if e != est.analisada else AMARELO
+                sup.blit((f_b if e == est.analisada else f_n).render(linha[1 + e], True, cor), (x_col[e], y))
+            y += alt
         return sup
 
     def distancia_linha(self, e: int) -> float | None:
@@ -397,11 +487,17 @@ class Visor:
     def desenhar(self) -> None:
         f = int(self.estado.imagem)
         self.ecra.fill(FUNDO)
-        if self.video and self.estado.video:
-            img = self.video.obter(float(self.jogo.tempo[f]), self.zona_video.size)
-            if img is not None:
-                self.ecra.blit(img, self.zona_video)
-        self.ecra.blit(self.desenho.campo(self.estado), self.campo)
+        if self.estado.modo == 4:
+            # Estatísticas: a tabela ocupa o lugar do vídeo e do campo.
+            zona = self.zona_video.union(self.campo) if self.video else self.campo
+            self.desenho.campo(self.estado)
+            self.ecra.blit(self.desenho.tabela(self.estado, zona.size), zona)
+        else:
+            if self.video and self.estado.video:
+                img = self.video.obter(float(self.jogo.tempo[f]), self.zona_video.size)
+                if img is not None:
+                    self.ecra.blit(img, self.zona_video)
+            self.ecra.blit(self.desenho.campo(self.estado), self.campo)
         self._desenhar_topo(f)
         self._desenhar_painel(f)
         self._desenhar_rodape(f)
@@ -439,7 +535,20 @@ class Visor:
         d = self.desenho
         est = self.estado
 
-        y = painel.top + 16
+        y = painel.top + 12
+        self.botoes = []
+        a = est.analisada
+        rb = pygame.Rect(x0, y, painel.width - 30, 32)
+        pygame.draw.rect(self.ecra, (60, 45, 75), rb, border_radius=6)
+        pygame.draw.rect(self.ecra, AMARELO, rb, 2, border_radius=6)
+        pygame.draw.circle(self.ecra, COR_EQUIPA[a], (rb.x + 14, rb.centery), 6)
+        texto = f"A analisar: {self.jogo.nome(a)}"
+        while self.f_normal.size(texto)[0] > rb.width - 70 and len(texto) > 14:
+            texto = texto[:-2] + "…"
+        self.ecra.blit(self.f_normal.render(texto, True, TEXTO), (rb.x + 26, rb.y + 6))
+        self.ecra.blit(self.f_pequena.render("T", True, AMARELO), (rb.right - 20, rb.y + 8))
+        self.botoes.append((rb, "equipa"))
+        y += 46
         self.ecra.blit(self.f_normal.render("Estimativas", True, TEXTO), (x0, y))
         y += 26
         self.ecra.blit(self.f_pequena.render(f"posse e passes: últimos {MINUTOS_ESTATISTICAS} min",
@@ -481,8 +590,7 @@ class Visor:
         extras = [("P Passes", est.passes, "passes"), ("L Linha def.", est.linha_def, "linha")]
         if self.video:
             extras.append(("V Vídeo", est.video, "video"))
-        y = painel.bottom - 4 * 34 - 34 - 76
-        self.botoes = []
+        y = painel.bottom - len(MODOS) * 34 - 34 - 76
         for i, nome in enumerate(MODOS):
             self._botao(pygame.Rect(x0, y, largura_b, 28), f"{i + 1}  {nome}", i == est.modo, f"modo{i}")
             y += 34
@@ -492,7 +600,7 @@ class Visor:
         y += 40
         for linha in ("Espaço: pausa   ←/→: 5 s   Shift: 30 s",
                       "↑/↓: velocidade   S: captura",
-                      "E: exportar 15 s em vídeo"):
+                      "E: exportar 15 s   T: mudar de equipa"):
             self.ecra.blit(self.f_pequena.render(linha, True, TEXTO_FRACO), (x0, y))
             y += 19
 
@@ -526,6 +634,8 @@ class Visor:
             est.linha_def = not est.linha_def
         elif chave == "video" and self.video:
             est.video = not est.video
+        elif chave == "equipa":
+            est.analisada = 1 - est.analisada
 
     def _clique(self, pos: tuple[int, int]) -> None:
         for r_b, chave in self.botoes:
@@ -574,7 +684,7 @@ class Visor:
 
     def correr(self) -> None:
         relogio = pygame.time.Clock()
-        teclas_extra = {pygame.K_p: "passes", pygame.K_l: "linha", pygame.K_v: "video"}
+        teclas_extra = {pygame.K_p: "passes", pygame.K_l: "linha", pygame.K_v: "video", pygame.K_t: "equipa"}
         while True:
             dt = relogio.tick(60) / 1000
             for ev in pygame.event.get():
@@ -604,7 +714,7 @@ class Visor:
                         relogio.tick()
                     elif ev.key in teclas_extra:
                         self._alternar(teclas_extra[ev.key])
-                    elif pygame.K_1 <= ev.key <= pygame.K_4:
+                    elif pygame.K_1 <= ev.key <= pygame.K_5:
                         self.estado.modo = ev.key - pygame.K_1
                 if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     self._clique(ev.pos)
