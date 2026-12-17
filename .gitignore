@@ -4,3 +4,4 @@ __pycache__/
 capturas/
 clipes/
 *.pt
+*_openvino_model/

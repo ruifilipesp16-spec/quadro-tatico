@@ -212,11 +212,22 @@ def menu(j: Janela):
 def opcoes_video(j: Janela, video: Path, calibradas: int):
     clara = Campo((340, 130, 380, 44))
     escura = Campo((340, 190, 380, 44))
-    estado = {"passo": 1, "analisar": 0}
+    estado = {"por_segundo": 5, "analisar": 0}
+    import cv2
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+    segundos = total / fps
+    duracao = f"{int(segundos // 60)} min {int(segundos % 60):02d} s"
+
+    def imagens(por_segundo):
+        passo = 1 if por_segundo is None else max(1, int(round(fps / por_segundo)))
+        return (total + passo - 1) // passo
 
     def botoes():
-        b = [Botao((340 + i * 128, 270, 120, 44), t, ("passo", p), ativo=estado["passo"] == p)
-             for i, (t, p) in enumerate((("Todas", 1), ("1 em 2", 2), ("1 em 3", 3)))]
+        b = [Botao((340 + i * 128, 270, 120, 44), t, ("por_segundo", p), ativo=estado["por_segundo"] == p)
+             for i, (t, p) in enumerate((("5 / seg.", 5), ("10 / seg.", 10), ("Todas", None)))]
         b += [Botao((340 + i * 192, 350, 184, 44), t, ("analisar", e), ativo=estado["analisar"] == e)
               for i, (t, e) in enumerate((("Camisola clara", 0), ("Camisola escura", 1)))]
         b += [Botao((36, ALTURA - 80, 200, 52), "Voltar", "voltar"),
@@ -229,9 +240,11 @@ def opcoes_video(j: Janela, video: Path, calibradas: int):
         j.texto(["Nome da equipa", "de camisola clara"], 132, TEXTO)
         j.texto(["Nome da equipa", "de camisola escura"], 192, TEXTO)
         j.texto(["Imagens a analisar", "(menos = mais rápido)"], 272, TEXTO)
+        j.texto([f"Vídeo de {duracao}: vai analisar "
+                 f"{imagens(estado['por_segundo'])} de {total} imagens"], 318, x=340)
         j.texto(["Equipa a analisar"], 362, TEXTO)
-        j.texto(["Para um jogo inteiro, \"1 em 3\" chega e demora um terço do tempo.",
-                 "Os nomes são opcionais; no quadro, T troca a equipa analisada."], 420)
+        j.texto(["5 por segundo chega para a tática e é o mais rápido. A bola e os remates",
+                 "ficam mais certos com 10. Os nomes são opcionais; no quadro, T troca a equipa."], 420)
 
     while True:
         escolha = j.esperar_clique(botoes(), resto, campos=[clara, escura])
@@ -240,7 +253,7 @@ def opcoes_video(j: Janela, video: Path, calibradas: int):
             continue
         if escolha == "comecar":
             nomes = [clara.texto.strip(), escura.texto.strip()]
-            return {"passo": estado["passo"], "analisar": estado["analisar"],
+            return {"por_segundo": estado["por_segundo"], "analisar": estado["analisar"],
                     "nomes": nomes if any(nomes) else None}
         return escolha   # "voltar", "calibrar" ou None
 
@@ -251,7 +264,7 @@ def processar_com_barra(j: Janela, video: Path, calib: Path, opcoes: dict) -> Pa
     def tarefa():
         try:
             from .video.processar import processar
-            progresso["fim"] = processar(video, calib, passo=opcoes["passo"], nomes=opcoes["nomes"],
+            progresso["fim"] = processar(video, calib, por_segundo=opcoes["por_segundo"], nomes=opcoes["nomes"],
                                          progresso=lambda f, t: progresso.update(f=f, texto=t))
         except SystemExit as e:
             progresso["erro"] = str(e)
@@ -279,7 +292,7 @@ def processar_com_barra(j: Janela, video: Path, calib: Path, opcoes: dict) -> Pa
         passou = int(time.time() - inicio)
         j.texto([f"Tempo decorrido: {passou // 60} min {passou % 60:02d} s",
                  "",
-                 "Na primeira vez descarrega o modelo de deteção (cerca de 20 MB).",
+                 "Na primeira vez descarrega e prepara o modelo de deteção (1 a 2 min).",
                  "Sem placa gráfica NVIDIA, um jogo inteiro pode demorar horas:",
                  "podes deixar o computador a trabalhar e voltar mais tarde."], 300, x=60)
         cancelar.desenhar(j.ecra, j.f_media, pygame.mouse.get_pos())

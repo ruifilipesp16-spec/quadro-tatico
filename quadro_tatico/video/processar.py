@@ -97,10 +97,12 @@ def _escritor_video(caminho: Path, largura: int, altura: int, fps: float):
 
 def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=None,
               inicio: float = 0.0, fim: float | None = None, anotar: bool = True,
-              passo: int = 1, progresso=None, nomes: list[str] | None = None) -> Path:
+              passo: int = 1, progresso=None, nomes: list[str] | None = None,
+              por_segundo: float | None = None) -> Path:
     """Processa o vídeo e grava o ficheiro para o quadro.
 
     passo: analisar só uma em cada `passo` imagens (2 = metade do tempo).
+    por_segundo: em alternativa a passo, quantas imagens analisar por segundo de vídeo.
     progresso: função opcional progresso(fração 0..1, texto), para mostrar o avanço.
     """
     video = Path(video)
@@ -114,7 +116,7 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     if detetor is None:
         from .detetar import DetetorYOLO
         avisar(0.0, "A carregar o modelo de deteção...")
-        detetor = DetetorYOLO()
+        detetor = DetetorYOLO(aviso=lambda t: avisar(0.0, t))
 
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -123,6 +125,11 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     total_v = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     largura = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     altura = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    if por_segundo:
+        passo = max(1, int(round(fps_v / por_segundo)))
+    dispositivo = getattr(detetor, "dispositivo", "")
+    if dispositivo:
+        print(f"A detetar com: {dispositivo}")
     i0 = int(round(inicio * fps_v))
     i1 = total_v if fim is None else min(total_v, int(round(fim * fps_v)))
 
@@ -184,7 +191,7 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
             falta = passou / k * (len(a_analisar) - k)
             texto = f"{k}/{len(a_analisar)} imagens, " + (f"faltam cerca de {falta / 60:.0f} min" if falta >= 60 else "falta menos de 1 min")
             print("  " + texto, end="\r")
-            avisar(0.9 * k / len(a_analisar), texto)
+            avisar(0.9 * k / len(a_analisar), texto + (f"  ·  {dispositivo}" if dispositivo else ""))
     cap.release()
     n_v = len(deteccoes)
     print(" " * 60, end="\r")

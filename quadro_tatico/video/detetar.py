@@ -1,6 +1,13 @@
-"""Detetar e seguir jogadores e bola com YOLO (ultralytics) + ByteTrack."""
+"""Detetar e seguir jogadores e bola com YOLO (ultralytics) + ByteTrack.
+
+Sem placa gráfica NVIDIA, o modelo é convertido uma vez para OpenVINO, que no
+processador corre cerca de 2 vezes mais depressa do que o PyTorch.
+"""
 
 from __future__ import annotations
+
+import shutil
+from pathlib import Path
 
 import numpy as np
 
@@ -14,9 +21,27 @@ class DetetorYOLO:
     - bola: (x, y, confiança) ou None
     """
 
-    def __init__(self, modelo: str = "yolo11s.pt", tamanho: int = 1280, confianca: float = 0.15):
+    def __init__(self, modelo: str = "yolo11s.pt", tamanho: int = 1280, confianca: float = 0.15,
+                 aviso=print):
+        try:   # não enviar estatísticas de uso para a ultralytics
+            from ultralytics import settings
+            settings.update({"sync": False})
+        except Exception:   # noqa: BLE001
+            pass
         from ultralytics import YOLO
         self.modelo = YOLO(modelo)
+        self.dispositivo = "processador (PyTorch)"
+        try:
+            import torch
+            if torch.cuda.is_available():
+                self.dispositivo = "placa gráfica " + torch.cuda.get_device_name(0)
+        except Exception:   # noqa: BLE001
+            pass
+        if not self.dispositivo.startswith("placa") and str(modelo).endswith(".pt"):
+            rapido = self._openvino(modelo, tamanho, aviso)
+            if rapido is not None:
+                self.modelo = rapido
+                self.dispositivo = "processador (OpenVINO)"
         self.tamanho = tamanho
         self.confianca = confianca
         nomes = self.modelo.names
@@ -27,6 +52,28 @@ class DetetorYOLO:
             self.cls_pessoa = {PESSOA}
         if not self.cls_bola:
             self.cls_bola = {BOLA}
+
+    def _openvino(self, modelo: str, tamanho: int, aviso):
+        """Converte o modelo para OpenVINO (só da primeira vez) e devolve-o, ou None."""
+        try:
+            import openvino  # noqa: F401
+            from ultralytics import YOLO
+        except ImportError:
+            return None
+        destino = Path(Path(modelo).stem + f"_{tamanho}_openvino_model")
+        try:
+            if not (destino / "metadata.yaml").exists():
+                aviso("A preparar o modelo para este computador (só da primeira vez, 1 a 2 minutos)...")
+                feito = Path(self.modelo.export(format="openvino", imgsz=tamanho, verbose=False))
+                if destino.exists():
+                    shutil.rmtree(destino)
+                feito.rename(destino)
+            rapido = YOLO(str(destino), task="detect")
+            rapido.predict(np.zeros((64, 64, 3), np.uint8), imgsz=tamanho, verbose=False)   # confirmar que carrega
+            return rapido
+        except Exception as e:   # noqa: BLE001 - se falhar, continua com o PyTorch
+            print(f"OpenVINO indisponível ({type(e).__name__}: {e}); a usar o PyTorch.")
+            return None
 
     def __call__(self, imagem: np.ndarray):
         r = self.modelo.track(imagem, persist=True, tracker="bytetrack.yaml", imgsz=self.tamanho,

@@ -34,6 +34,8 @@ def main() -> None:
     r.add_argument("--tamanho", type=int, default=1280, help="tamanho da imagem para o YOLO")
     r.add_argument("--passo", type=int, default=1,
                    help="analisar só uma em cada N imagens (2 ou 3 para um jogo inteiro: muito mais rápido)")
+    r.add_argument("--por-segundo", type=float, default=None,
+                   help="imagens a analisar por segundo de vídeo (5 chega para a tática; substitui --passo)")
     r.add_argument("--nomes", type=str, default=None,
                    help='nomes das equipas: primeiro a de camisola mais clara, por exemplo "Petizes,Adversário"')
     r.add_argument("--sem-anotado", action="store_true", help="não gravar o vídeo anotado")
@@ -59,7 +61,7 @@ def main() -> None:
     print(f"A carregar o modelo {args.modelo} (na primeira vez descarrega-o)...")
     detetor = DetetorYOLO(args.modelo, args.tamanho)
     saida = processar(args.video, calib, args.saida, detetor, args.inicio, args.fim,
-                      anotar=not args.sem_anotado, passo=args.passo,
+                      anotar=not args.sem_anotado, passo=args.passo, por_segundo=args.por_segundo,
                       nomes=[x.strip() for x in args.nomes.split(",")][:2] if args.nomes else None)
     print(f"\nPara abrir no quadro:\n  python -m quadro_tatico --ficheiro \"{saida}\"")
     if args.abrir:

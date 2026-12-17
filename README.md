@@ -134,11 +134,15 @@ linhas do relvado. Se não baterem, apaga o último par (Backspace) e tenta outr
 python -m quadro_tatico.video processar "C:\caminho\para\lance.mp4" --abrir
 ```
 
-Na primeira vez descarrega o modelo YOLO (uns 20 MB). Sem placa gráfica NVIDIA
-demora: num portátil, conta com 0,3 a 1 segundo por imagem (um clipe de 30 s
-a 25 imagens/s tem 750 imagens). Para ir mais depressa:
+Na primeira vez descarrega o modelo YOLO (uns 20 MB) e, sem placa gráfica NVIDIA,
+converte-o para OpenVINO, que no processador é cerca de 2 vezes mais rápido
+(1 a 2 minutos, só da primeira vez). Mesmo assim, conta com 0,1 a 0,5 segundos
+por imagem analisada. Um vídeo de 7 minutos a 30 imagens/s tem 12 600 imagens:
+analisar todas demora horas. Para a tática chegam **5 imagens por segundo**
+(2 100 imagens nesse vídeo), que é o que o menu usa por omissão:
 
 ```bash
+... processar lance.mp4 --por-segundo 5           # 5 imagens por segundo de vídeo
 ... processar lance.mp4 --inicio 5 --fim 25        # só do segundo 5 ao 25
 ... processar lance.mp4 --modelo yolo11n.pt        # modelo mais leve, menos preciso
 ... processar lance.mp4 --tamanho 960              # imagens mais pequenas para o YOLO
@@ -158,12 +162,12 @@ No fim ficam ao lado do vídeo:
 3. Para ir mais depressa, analisa só uma em cada 2 ou 3 imagens:
 
 ```bash
-python -m quadro_tatico.video processar jogo.mp4 --passo 3 --nomes "Petizes,Adversário"
+python -m quadro_tatico.video processar jogo.mp4 --por-segundo 5 --nomes "Petizes,Adversário"
 ```
 
 O intervalo deteta-se sozinho: quando as equipas trocam de campo, começa a 2.ª parte.
-Mesmo assim, sem placa gráfica NVIDIA, um jogo de 90 minutos com `--passo 3` pode
-levar várias horas. Os nomes vão pela ordem: primeiro a equipa de camisola mais clara.
+Mesmo assim, sem placa gráfica NVIDIA, um jogo de 90 minutos a 5 imagens por
+segundo pode levar algumas horas. Os nomes vão pela ordem: primeiro a equipa de camisola mais clara.
 
 Para voltar a abrir mais tarde:
 
