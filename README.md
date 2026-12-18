@@ -146,6 +146,7 @@ analisar todas demora horas. Para a tática chegam **5 imagens por segundo**
 ... processar lance.mp4 --inicio 5 --fim 25        # só do segundo 5 ao 25
 ... processar lance.mp4 --modelo yolo11n.pt        # modelo mais leve, menos preciso
 ... processar lance.mp4 --tamanho 960              # imagens mais pequenas para o YOLO
+... processar lance.mp4 --tamanho 1920             # "Precisa" no menu: vê os jogadores longe
 ```
 
 No fim ficam ao lado do vídeo:
@@ -196,6 +197,13 @@ python -m quadro_tatico --ficheiro "C:\caminho\para\lance.npz"
 - A bola no ar fica mal colocada (o programa assume que está no relvado), e a bola
   pequena ou tapada às vezes não é detetada.
 - Os guarda-redes e o árbitro costumam ficar de fora, por terem outra cor.
+- Quem está quase sempre fora do campo (público, treinadores, suplentes a
+  aquecer) é ignorado, mesmo que vista a cor de uma das equipas.
+- Filmado ao nível do relvado, os jogadores do lado de lá ficam pequenos e tapados.
+  A deteção "Precisa" (imagem a 1920 em vez de 1280) apanha muito mais desses
+  jogadores, também em contraluz: num teste com jogadores de 30 píxeis de altura
+  passou de 14 para 41 em 72 (em contraluz, de 3 para 20). Realçar o contraste da
+  imagem (CLAHE) piorou a deteção nos testes, por isso não é usado.
 - Quando dois jogadores se cruzam, o número de um pode passar para o outro.
 - Os números no quadro são os do seguimento, não os das camisolas.
 

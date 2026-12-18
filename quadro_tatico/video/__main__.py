@@ -31,7 +31,7 @@ def main() -> None:
     r.add_argument("--modelo", default="yolo11s.pt",
                    help="modelo YOLO (yolo11n.pt é mais rápido, yolo11m.pt mais preciso, "
                         "ou um modelo treinado para futebol)")
-    r.add_argument("--tamanho", type=int, default=1280, help="tamanho da imagem para o YOLO")
+    r.add_argument("--tamanho", type=int, default=1280, help="tamanho da imagem para o YOLO (1920 vê muito melhor os jogadores longe, cerca de 2,5x mais lento)")
     r.add_argument("--passo", type=int, default=1,
                    help="analisar só uma em cada N imagens (2 ou 3 para um jogo inteiro: muito mais rápido)")
     r.add_argument("--por-segundo", type=float, default=None,

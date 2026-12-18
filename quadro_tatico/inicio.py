@@ -210,9 +210,9 @@ def menu(j: Janela):
 
 
 def opcoes_video(j: Janela, video: Path, calibradas: int):
-    clara = Campo((340, 130, 380, 44))
-    escura = Campo((340, 190, 380, 44))
-    estado = {"por_segundo": 5, "analisar": 0}
+    clara = Campo((340, 108, 380, 42))
+    escura = Campo((340, 160, 380, 42))
+    estado = {"por_segundo": 5, "analisar": 0, "precisa": True}
     import cv2
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
@@ -226,9 +226,11 @@ def opcoes_video(j: Janela, video: Path, calibradas: int):
         return (total + passo - 1) // passo
 
     def botoes():
-        b = [Botao((340 + i * 128, 270, 120, 44), t, ("por_segundo", p), ativo=estado["por_segundo"] == p)
+        b = [Botao((340 + i * 128, 222, 120, 42), t, ("por_segundo", p), ativo=estado["por_segundo"] == p)
              for i, (t, p) in enumerate((("5 / seg.", 5), ("10 / seg.", 10), ("Todas", None)))]
-        b += [Botao((340 + i * 192, 350, 184, 44), t, ("analisar", e), ativo=estado["analisar"] == e)
+        b += [Botao((340 + i * 192, 300, 184, 42), t, ("precisa", e), ativo=estado["precisa"] == e)
+              for i, (t, e) in enumerate((("Normal", False), ("Precisa", True)))]
+        b += [Botao((340 + i * 192, 366, 184, 42), t, ("analisar", e), ativo=estado["analisar"] == e)
               for i, (t, e) in enumerate((("Camisola clara", 0), ("Camisola escura", 1)))]
         b += [Botao((36, ALTURA - 80, 200, 52), "Voltar", "voltar"),
               Botao((256, ALTURA - 80, 200, 52), "Calibrar de novo", "calibrar"),
@@ -237,14 +239,15 @@ def opcoes_video(j: Janela, video: Path, calibradas: int):
 
     def resto():
         j.fundo("Analisar vídeo", f"{video.name}  ·  {calibradas} " + ("imagem calibrada" if calibradas == 1 else "imagens calibradas"))
-        j.texto(["Nome da equipa", "de camisola clara"], 132, TEXTO)
-        j.texto(["Nome da equipa", "de camisola escura"], 192, TEXTO)
-        j.texto(["Imagens a analisar", "(menos = mais rápido)"], 272, TEXTO)
+        j.texto(["Nome da equipa", "de camisola clara"], 108, TEXTO)
+        j.texto(["Nome da equipa", "de camisola escura"], 160, TEXTO)
+        j.texto(["Imagens a analisar", "(menos = mais rápido)"], 222, TEXTO)
         j.texto([f"Vídeo de {duracao}: vai analisar "
-                 f"{imagens(estado['por_segundo'])} de {total} imagens"], 318, x=340)
-        j.texto(["Equipa a analisar"], 362, TEXTO)
-        j.texto(["5 por segundo chega para a tática e é o mais rápido. A bola e os remates",
-                 "ficam mais certos com 10. Os nomes são opcionais; no quadro, T troca a equipa."], 420)
+                 f"{imagens(estado['por_segundo'])} de {total} imagens"], 268, x=340)
+        j.texto(["Deteção", "(Precisa: jogadores longe)"], 302, TEXTO)
+        j.texto(["Equipa a analisar"], 378, TEXTO)
+        j.texto(["Precisa vê muito melhor os jogadores pequenos e em contraluz, mas demora",
+                 "cerca de 2,5 vezes mais. 5 imagens por segundo chegam para a tática."], 424)
 
     while True:
         escolha = j.esperar_clique(botoes(), resto, campos=[clara, escura])
@@ -254,6 +257,7 @@ def opcoes_video(j: Janela, video: Path, calibradas: int):
         if escolha == "comecar":
             nomes = [clara.texto.strip(), escura.texto.strip()]
             return {"por_segundo": estado["por_segundo"], "analisar": estado["analisar"],
+                    "tamanho": 1920 if estado["precisa"] else 1280,
                     "nomes": nomes if any(nomes) else None}
         return escolha   # "voltar", "calibrar" ou None
 
@@ -265,6 +269,7 @@ def processar_com_barra(j: Janela, video: Path, calib: Path, opcoes: dict) -> Pa
         try:
             from .video.processar import processar
             progresso["fim"] = processar(video, calib, por_segundo=opcoes["por_segundo"], nomes=opcoes["nomes"],
+                                         tamanho=opcoes.get("tamanho", 1280),
                                          progresso=lambda f, t: progresso.update(f=f, texto=t))
         except SystemExit as e:
             progresso["erro"] = str(e)

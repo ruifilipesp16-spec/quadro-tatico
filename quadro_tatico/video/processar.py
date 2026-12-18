@@ -24,7 +24,9 @@ from .. import analise
 from ..dados import FPS, Jogo, guardar_ficheiro
 from . import camara, equipas
 
-MARGEM_FORA = 3.0  # metros fora do campo ainda aceites
+MARGEM_FORA = 3.0  # metros fora do campo ainda aceites numa imagem (lançamentos, cantos)
+MARGEM_JOGADOR = 1.0     # para contar como jogador, tem de estar quase sempre dentro do campo
+DENTRO_MIN = 0.7         # fração mínima das aparições dentro do campo (com MARGEM_JOGADOR)
 
 
 def _suavizar(x: np.ndarray, tamanho: int) -> np.ndarray:
@@ -98,11 +100,12 @@ def _escritor_video(caminho: Path, largura: int, altura: int, fps: float):
 def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=None,
               inicio: float = 0.0, fim: float | None = None, anotar: bool = True,
               passo: int = 1, progresso=None, nomes: list[str] | None = None,
-              por_segundo: float | None = None) -> Path:
+              por_segundo: float | None = None, tamanho: int = 1280) -> Path:
     """Processa o vídeo e grava o ficheiro para o quadro.
 
     passo: analisar só uma em cada `passo` imagens (2 = metade do tempo).
     por_segundo: em alternativa a passo, quantas imagens analisar por segundo de vídeo.
+    tamanho: largura da imagem dada ao detetor (1920 vê melhor os jogadores longe, mais lento).
     progresso: função opcional progresso(fração 0..1, texto), para mostrar o avanço.
     """
     video = Path(video)
@@ -116,7 +119,7 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     if detetor is None:
         from .detetar import DetetorYOLO
         avisar(0.0, "A carregar o modelo de deteção...")
-        detetor = DetetorYOLO(aviso=lambda t: avisar(0.0, t))
+        detetor = DetetorYOLO(tamanho=tamanho, aviso=lambda t: avisar(0.0, t))
 
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -208,7 +211,25 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     avisar(0.92, "A juntar as posições...")
 
     # ---------- 3. equipas e posições ----------
-    equipa_de, cores_rgb = equipas.agrupar(cores)
+    # Só quem está quase sempre dentro do campo é jogador: público, treinadores e
+    # suplentes junto à linha ficam de fora (e não baralham as cores das equipas).
+    dentro, vistos = defaultdict(int), defaultdict(int)
+    for k, (pessoas, _) in enumerate(deteccoes):
+        H = homografias[k]
+        if len(pessoas) == 0 or np.isnan(H).any():
+            continue
+        pes = np.column_stack([(pessoas[:, 1] + pessoas[:, 3]) / 2, pessoas[:, 4]])
+        xy = camara.projetar(H, pes)
+        ok = ((xy[:, 0] >= -MARGEM_JOGADOR) & (xy[:, 0] <= 105 + MARGEM_JOGADOR) &
+              (xy[:, 1] >= -MARGEM_JOGADOR) & (xy[:, 1] <= 68 + MARGEM_JOGADOR))
+        for i, d in zip(pessoas[:, 0].astype(int), ok):
+            vistos[i] += 1
+            dentro[i] += int(d)
+    no_campo = {i for i in vistos if dentro[i] >= DENTRO_MIN * vistos[i]}
+    fora_campo = len(set(cores) - no_campo)
+    equipa_de, cores_rgb = equipas.agrupar({i: c for i, c in cores.items() if i in no_campo})
+    if fora_campo:
+        print(f"Fora do campo (público, bancos): {fora_campo} pessoas ignoradas.")
     if not equipa_de:
         raise SystemExit("Não consegui separar as equipas: há poucos jogadores detetados.")
     primeira = {}
@@ -219,7 +240,7 @@ def processar(video: Path, calibracao: Path, saida: Path | None = None, detetor=
     coluna = {i: j for j, i in enumerate(ids)}
     print(f"Equipas: {sum(1 for i in ids if equipa_de[i] == 0)} e "
           f"{sum(1 for i in ids if equipa_de[i] == 1)} jogadores seguidos "
-          f"({len(cores) - len(ids)} postos de parte: árbitros, guarda-redes ou deteções curtas).")
+          f"({len(no_campo) - len(ids)} postos de parte: árbitros, guarda-redes ou deteções curtas).")
 
     pos_v = np.full((n_v, len(ids), 2), np.nan)
     bola_v = np.full((n_v, 2), np.nan)

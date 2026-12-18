@@ -35,6 +35,9 @@ COR_CASA = (235, 235, 235)      # BGR
 COR_FORA = (40, 40, 200)
 COR_GR = (40, 220, 220)
 COR_ARBITRO = (20, 20, 20)
+# Público: a primeira pessoa veste a cor da equipa da casa, para ver que não entra na equipa
+COR_PUBLICO = [(235, 235, 235), (40, 120, 220), (90, 60, 160), (60, 160, 60), (30, 30, 200)]
+PUBLICO = [(20, -8), (35, -9), (52, -7), (70, -8), (88, -10), (60, -12)]
 
 
 def _plano() -> np.ndarray:
@@ -131,6 +134,10 @@ def gerar(pasta: Path, minuto: float = 12.0, segundos: float = 12.0, corte: tupl
         # Desenhar de trás para a frente (y menor está mais longe)
         figuras = [(j, pos[k, j]) for j in range(pos.shape[1]) if not np.isnan(pos[k, j, 0])]
         figuras.append((99, arb[k]))
+        # Público na bancada do outro lado e um treinador junto à linha do lado da câmara
+        for i, (px, py) in enumerate(PUBLICO):
+            figuras.append((200 + i, np.array([px + 0.5 * np.sin(k / 20 + i), py])))
+        figuras.append((210, np.array([45 + 6 * np.sin(k / 60), 70.5])))
         figuras.sort(key=lambda t: t[1][1])
         for j, (x, y) in figuras:
             pe, _ = _proj(P, np.array([x, y, 0]))
@@ -140,12 +147,12 @@ def gerar(pasta: Path, minuto: float = 12.0, segundos: float = 12.0, corte: tupl
             x1, x2 = pe[0] - larg / 2, pe[0] + larg / 2
             if x2 < 0 or x1 > W or pe[1] < 0 or cabeca[1] > H:
                 continue
-            cor = COR_ARBITRO if j == 99 else cores[j]
+            cor = COR_ARBITRO if j == 99 else COR_PUBLICO[j % len(COR_PUBLICO)] if j >= 200 else cores[j]
             yb = int(cabeca[1] + 0.45 * alt)
             cv2.rectangle(img, (int(x1), int(cabeca[1] + 0.15 * alt)), (int(x2), yb), cor, -1)
             cv2.rectangle(img, (int(x1 + larg * 0.1), yb), (int(x2 - larg * 0.1), int(pe[1])), (30, 30, 30), -1)
             cv2.circle(img, (int(pe[0]), int(cabeca[1] + 0.08 * alt)), max(2, int(0.08 * alt)), (140, 170, 210), -1)
-            caixas.append([j + 1 if j != 99 else 99, x1, cabeca[1], x2, pe[1]])
+            caixas.append([j + 1 if j < 99 else j, x1, cabeca[1], x2, pe[1]])
         b = None
         if not np.isnan(bola[k, 0]):
             pb, _ = _proj(P, np.array([*bola[k], 0.11]))
@@ -212,10 +219,15 @@ def main() -> int:
     jogo = dados.carregar_ficheiro(saida)
     real = np.array(verdade["pos"])
     erros, certas, total = [], 0, 0
+    publico_dentro = False
     for j, num in enumerate(jogo.numero):
         col = int(num) - 1
         if col == 98:
             print("ERRO: o árbitro entrou numa equipa")
+            continue
+        if col >= 199:
+            print(f"ERRO: uma pessoa fora do campo ({col + 1}) entrou numa equipa")
+            publico_dentro = True
             continue
         total += 1
         certas += int((jogo.equipa[j] == 0) == (equipa_real[col] == 0))
@@ -234,7 +246,7 @@ def main() -> int:
     else:
         ok_corte = True
     print(f"Cores das equipas: {jogo.cores}")
-    ok = ok_corte and np.median(erros) < 1.0 and certas >= total - 1 and total >= 18
+    ok = ok_corte and not publico_dentro and np.median(erros) < 1.0 and certas >= total - 1 and total >= 18
     print("RESULTADO:", "OK" if ok else "FALHOU")
     return 0 if ok else 1
 
